@@ -1,0 +1,29 @@
+# Build, run and package output: build/ holds bbhr.exe and the staged game folder BBHR/
+# (with the state the game writes there)
+/build/
+# Releases (package.ps1)
+/dist/
+*.o
+*.log
+__pycache__/
+
+# The game and its secrets never go in: the cabinet's files, its data, dongle answers, executables
+/g6/
+/hasp/
+/lib/
+/game
+/patch
+KEYS.md
+*.exe
+*.bin
+*.7z
+*.zip
+
+# IDA databases
+*.i64
+*.idb
+*.id0
+*.id1
+*.id2
+*.nam
+*.til
