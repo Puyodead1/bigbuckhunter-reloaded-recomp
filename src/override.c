@@ -1,12 +1,14 @@
-/* override.c - guest functions of Big Buck Hunter Reloaded 10.22 replaced with C.
+/* override.c - guest functions of Big Buck Hunter Reloaded replaced with C.
  *
- * The recompiler leaves these addresses untranslated (recomp.py, BUILDS) and links the F_<addr>
- * functions here in their place. Guest arguments are on the guest stack (cdecl): ARG(0) is the
- * first. Nothing in the original binary is patched.
+ * The recompiler leaves these functions untranslated and links the ones here in their place. They
+ * are named, not addressed: recomp.py has a table per game build (BUILDS) and writes the build's
+ * addresses into guest.h as O_<name> (a function replaced here), W_<name> (the original of a
+ * wrapped one), C_<name> (a guest function called from here) and A_<name> (a guest address).
+ * Guest arguments are on the guest stack (cdecl): ARG(0) is the first. Nothing in the original
+ * binary is patched.
  *
  * 1. The HASP dongle. The game talks to two Aladdin/Sentinel HASP keys through a small wrapper
- *    layer (0x82ED000-0x82EE300) over the statically linked Sentinel API. That layer is replaced
- *    by a software dongle: login always succeeds, the dongle's memory (feature file 0xFFF2,
+ *    layer over the statically linked Sentinel API. That layer is replaced by a software dongle: login always succeeds, the dongle's memory (feature file 0xFFF2,
  *    serial, cabinet type, region, setup state) is a 4 KB image kept in pmuser, and
  *    hasp_encrypt/hasp_decrypt are the identity. The Sentinel library itself is never reached.
  *    The game derives its own file keys from dongle answers; with the identity transform those
@@ -23,7 +25,7 @@
  *
  * 4. Input. The cabinet has two IR-camera guns (FTDI serial over USB) and a RIO I/O board for
  *    coins, start, test and volume. The game keeps a development mode, selected by bit 8 of a
- *    flags function that this build compiles to 0, in which the mouse aims and its buttons fire
+ *    flags function that cabinet builds compile to 0, in which the mouse aims and its buttons fire
  *    and pump; that bit is set here and the USB gun scanner is not started. The I/O board's
  *    buttons get keyboard keys added to the game's own input mapping table.
  */
@@ -96,7 +98,7 @@ static int hcheck(u32 h) {
 }
 
 static void hopen(u32 h) {
-    int k = h == 0x09232AB4u;                  /* the game's second handle */
+    int k = h == A_hasp_handle2;                  /* the game's second handle */
     HW(h, H_TYPE) = 1;
     HW(h, H_OPEN) = 1;
     HW(h, H_CTX) = (u32)(uintptr_t)hctx[k];
@@ -115,16 +117,16 @@ static int mem_rw(u32 off, u32 len, u32 buf, int write) {
 }
 
 /* open(h, type, vendor code, size) */
-void F_082ed260(CPU *c) { u32 h = ARG(0); if (!h) RET(3); hopen(h); RET(0); }
+void O_hasp_open(CPU *c) { u32 h = ARG(0); if (!h) RET(3); hopen(h); RET(0); }
 /* login(h, feature, vendor code, size): 1 if already logged in */
-void F_082ed480(CPU *c) { u32 h = ARG(0); if (!h) RET(3); if (HW(h, H_OPEN)) RET(1); hopen(h); RET(0); }
+void O_hasp_login_vc(CPU *c) { u32 h = ARG(0); if (!h) RET(3); if (HW(h, H_OPEN)) RET(1); hopen(h); RET(0); }
 /* read(h, offset, length, buffer, file id) */
-void F_082ed5a0(CPU *c) {
+void O_hasp_read(CPU *c) {
     u32 h = ARG(0); int e = hcheck(h); if (e) RET(e);
     RET(mem_rw(ARG(1), ARG(2), ARG(3), 0));
 }
 /* read flag cell n (4 bytes at 4n-4): FF FF FF FF -> 0, 00 00 FF FF -> 1, else 2 */
-void F_082ed6a0(CPU *c) {
+void O_hasp_read_flag(CPU *c) {
     u32 h = ARG(0); int e = hcheck(h); if (e) RET(e);
     u8 v[4];
     if (mem_rw(4 * ARG(1) - 4, 4, (u32)(uintptr_t)v, 0)) RET(9);
@@ -136,17 +138,17 @@ void F_082ed6a0(CPU *c) {
     RET(0);
 }
 /* read cell n (4 bytes at 4n-4) into buffer */
-void F_082ed7d0(CPU *c) {
+void O_hasp_read_cell(CPU *c) {
     u32 h = ARG(0); int e = hcheck(h); if (e) RET(e);
     RET(mem_rw(4 * ARG(1) - 4, 4, ARG(2), 0) ? 9 : 0);
 }
 /* write(h, offset, length, buffer, file id) */
-void F_082ed850(CPU *c) {
+void O_hasp_write(CPU *c) {
     u32 h = ARG(0); if (!h) RET(3); if (!HW(h, H_CTX)) RET(11);
     RET(mem_rw(ARG(1), ARG(2), ARG(3), 1) ? 10 : 0);
 }
 /* write flag cell n: 1 -> 00 00 FF FF, 0 -> FF FF FF FF */
-void F_082ed930(CPU *c) {
+void O_hasp_write_flag(CPU *c) {
     u32 h = ARG(0); if (!h) RET(3); if (!HW(h, H_CTX)) RET(11);
     static const u8 set[4] = { 0, 0, 0xFF, 0xFF }, clr[4] = { 0xFF, 0xFF, 0xFF, 0xFF };
     u32 v = ARG(2);
@@ -154,91 +156,88 @@ void F_082ed930(CPU *c) {
     RET(mem_rw(4 * ARG(1) - 4, 4, (u32)(uintptr_t)(v ? set : clr), 1) ? 10 : 0);
 }
 /* write cell n from the varargs (the 4 bytes that follow n on the stack) */
-void F_082eda10(CPU *c) {
+void O_hasp_write_cell(CPU *c) {
     u32 h = ARG(0); if (!h) RET(3); if (!HW(h, H_CTX)) RET(11);
     RET(mem_rw(4 * ARG(1) - 4, 4, c->r[4].d + 12, 1) ? 10 : 0);
 }
 /* logout */
-void F_082eda90(CPU *c) { u32 h = ARG(0); int e = hcheck(h); if (e) RET(e); HW(h, H_OPEN) = 0; RET(0); }
+void O_hasp_logout(CPU *c) { u32 h = ARG(0); int e = hcheck(h); if (e) RET(e); HW(h, H_OPEN) = 0; RET(0); }
 /* dongle id */
-void F_082edbb0(CPU *c) {
+void O_hasp_id(CPU *c) {
     u32 h = ARG(0); if (!h) RET(3); if (!HW(h, H_CTX)) RET(11);
     M32(ARG(1)) = HASP_ID;
     RET(0);
 }
 /* HASP4 memory read: not a HASP4 */
-void F_082edd80(CPU *c) { u32 h = ARG(0); if (!h) RET(3); if (!HW(h, H_CTX)) RET(11); RET(19); }
+void O_hasp4_read(CPU *c) { u32 h = ARG(0); if (!h) RET(3); if (!HW(h, H_CTX)) RET(11); RET(19); }
 /* hasp_decrypt / hasp_encrypt(h, buffer, length): the identity */
-void F_082eded0(CPU *c) { u32 h = ARG(0); int e = hcheck(h); if (e) RET(e); if (!HW(h, H_CTX)) RET(11); RET(0); }
-void F_082ee050(CPU *c) { u32 h = ARG(0); int e = hcheck(h); if (e) RET(e); if (!HW(h, H_CTX)) RET(11); RET(0); }
+void O_hasp_decrypt(CPU *c) { u32 h = ARG(0); int e = hcheck(h); if (e) RET(e); if (!HW(h, H_CTX)) RET(11); RET(0); }
+void O_hasp_encrypt(CPU *c) { u32 h = ARG(0); int e = hcheck(h); if (e) RET(e); if (!HW(h, H_CTX)) RET(11); RET(0); }
 /* alive check */
-void F_082edf40(CPU *c) { u32 h = ARG(0); if (!h) RET(3); if (!HW(h, H_OPEN)) RET(8); RET(0); }
+void O_hasp_alive(CPU *c) { u32 h = ARG(0); if (!h) RET(3); if (!HW(h, H_OPEN)) RET(8); RET(0); }
 /* dongle noise watchdog (a thread): nothing to watch */
-void F_081f5a70(CPU *c) { RET(0); }
+void O_dongle_watchdog(CPU *c) { RET(0); }
 /* ReInitAladdinDongles(reset usb): the handles never go bad */
-void F_081f57a0(CPU *c) { RET(0); }
+void O_dongle_reinit(CPU *c) { RET(0); }
 
 /* ------------------------------------------------------------------ data files */
-#define J_FREE      0x082063e0u      /* the game's free() and malloc() thunks */
-#define J_MALLOC_62 0x081f4a60u
 
 /* ReadEncryptedFile(path, &buf, &len, add_terminator, use_dongle) -> plain read
- * (sub_83739B6(path, &buf, &len, malloc, free, add_terminator)) */
-void F_081f4d10(CPU *c) {
+ * (read_file(path, &buf, &len, malloc, free, add_terminator)) */
+void O_read_encrypted(CPU *c) {
     u32 path = ARG(0), pbuf = ARG(1), plen = ARG(2), term = ARG(3);
     if (!path || !pbuf || !plen) RET(0xFFFFFFFFu);
     M32(pbuf) = 0;
-    u32 r = gcall(c, F_083739b6, 6, path, pbuf, plen, J_MALLOC_62, J_FREE, term);
+    u32 r = gcall(c, C_read_file, 6, path, pbuf, plen, A_malloc, A_free, term);
     RET((s32)r < 0 ? 0xFFFFFFFFu : 0);
 }
 
 /* FileTestInit(dir): only the file tables are set up; the eFileMaps list digests of the
  * encrypted files, which are not installed */
-void F_081f9cb0(CPU *c) {
-    if (!M32(0x08CCC798u)) {
-        gcall(c, F_0836641a, 4, 0x08CCC7C4u, 0u, 0x081f9370u, J_FREE);
-        gcall(c, F_0836641a, 4, 0x08CCC7B0u, 0u, 0x081f9380u, J_FREE);
-        gcall(c, F_0836641a, 4, 0x08CCC79Cu, 100000u, 0x081f9390u, J_FREE);
-        gcall(c, F_0836641a, 4, 0x08CCC784u, 0u, 0x081f93a0u, J_FREE);
-        gcall(c, F_083637dd, 1, 0x08CCC7D8u);
-        gcall(c, F_083641ce, 3, 0x08CCC7D8u, 0x081f93b0u, J_FREE);
-        M32(0x08CCC798u) = 1;
-        gcall(c, F_081ed480, 0);
+void O_filetest_init(CPU *c) {
+    if (!M32(A_filetest_ready)) {
+        gcall(c, C_table_init, 4, A_filetest_t1, 0u, A_filetest_fn1, A_free);
+        gcall(c, C_table_init, 4, A_filetest_t2, 0u, A_filetest_fn2, A_free);
+        gcall(c, C_table_init, 4, A_filetest_t3, 100000u, A_filetest_fn3, A_free);
+        gcall(c, C_table_init, 4, A_filetest_t4, 0u, A_filetest_fn4, A_free);
+        gcall(c, C_list_init, 1, A_filetest_list);
+        gcall(c, C_list_setup, 3, A_filetest_list, A_filetest_fn5, A_free);
+        M32(A_filetest_ready) = 1;
+        gcall(c, C_filetest_init_done, 0);
     }
     VLOG("FileTestInit(%s): eFileMaps not loaded (data installed decrypted)\n", (const char *)(uintptr_t)ARG(0));
     RET(0);
 }
 
 /* FileTest(path, data, size): no eFileMap entry (-2), which the readers ignore */
-void F_081f97b0(CPU *c) { RET(ARG(0) ? 0xFFFFFFFEu : 0xFFFFFFFFu); }
+void O_filetest(CPU *c) { RET(ARG(0) ? 0xFFFFFFFEu : 0xFFFFFFFFu); }
 
 /* ------------------------------------------------------------------ ptrace guardian */
 /* Guardian(log): the child side of the fork: record our pid, no parent to watch, return 1 */
-void F_083622bd(CPU *c) {
-    M32(0x09352A64u) = (u32)GetCurrentProcessId();       /* the guardian's own pid */
-    M32(0x09352A60u) = 0;                       /* pid: fork() returned 0 in the child */
+void O_guardian(CPU *c) {
+    M32(A_guardian_pid) = (u32)GetCurrentProcessId();    /* the guardian's own pid */
+    M32(A_fork_pid) = 0;                        /* pid: fork() returned 0 in the child */
     RET(1);
 }
 
 /* ------------------------------------------------------------------ input */
 /* development flags: 8 = mouse instead of IR guns (also skips the guns' connected checks);
  * 0x10 = no setup wizard (gun calibration, monitor latency, colour) and no online sync at boot */
-void F_080cda40(CPU *c) { RET(0x18); }
+void O_dev_flags(CPU *c) { RET(0x18); }
 
 /* cmgr_thread_main: no USB guns to find; flag the thread as stopped so shutdown doesn't wait */
-void F_085225c3(CPU *c) { M32(0x08F750ACu) = 1; RET(0); }
+void O_gun_thread(CPU *c) { M32(A_gun_thread_stopped) = 1; RET(0); }
 
 /* the developers' free camera, run each frame while a mouse button is held: left turns the hunt
  * camera, right moves it in and out, middle slides it, and it then stays off its scripted path.
  * The cabinet's guns never reach it; with the mouse aiming it gets in the way. */
-void F_0822bb00(CPU *c) { RET(0); }
+void O_free_camera(CPU *c) { RET(0); }
 
 /* InputMapSetup: the game's mappings, then keys for the I/O board's buttons. Channels below 0x143
  * are SDL keysyms (the game's SDL input device); each key feeds the same logical channels as the
  * board input it stands for (RIO 336..341). */
-void G_081359d0(CPU *c);
-void F_081359d0(CPU *c) {
-    G_081359d0(c);                             /* pops the return address */
+void O_input_map_setup(CPU *c) {
+    W_input_map_setup(c);                      /* pops the return address */
     u32 ret = c->r[0].d;
     static const struct { u32 key, ch; } map[] = {
         { '5', 381 }, { '5', 390 },            /* coin 1 (coin drop, menu) */
@@ -250,7 +249,7 @@ void F_081359d0(CPU *c) {
         { 274, 380 }, { 274, 388 },            /* down: volume down, menu down */
         { 326, 345 }, { 327, 346 },            /* mouse buttons also fire and pump gun 2 (the game maps them to gun 1 only) */
     };
-    for (size_t i = 0; i < sizeof map / sizeof map[0]; i++) gcall(c, F_081f7790, 2, map[i].key, map[i].ch);
-    LOG("input: %u mappings (keys for coin, start, test, volume added)\n", M32(0x08CC3F74u));
+    for (size_t i = 0; i < sizeof map / sizeof map[0]; i++) gcall(c, C_input_map_add, 2, map[i].key, map[i].ch);
+    LOG("input: %u mappings (keys for coin, start, test, volume added)\n", M32(A_input_map_count));
     c->r[0].d = ret;
 }

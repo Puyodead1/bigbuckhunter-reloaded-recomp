@@ -1,7 +1,8 @@
 # Big Buck Hunter Reloaded: native Windows port
 
 A static recompilation of the arcade game **Big Buck Hunter Reloaded** (Raw Thrills / Play
-Mechanix, version 10.22, i386 Linux) to a native 32-bit Windows executable.
+Mechanix, i386 Linux) to a native 32-bit Windows executable. Supported versions: 10.22 and 10.33;
+the exe is built for the version of the `game` it is built from.
 
 The recompiler in `recomp/` translates every function of the game and of the libraries it links
 (libstdc++, libgcc_s) to C. That C is compiled with a runtime in `src/` that implements the Linux,
@@ -12,7 +13,8 @@ The recompiled code addresses the game's constants and globals at their original
 at build time, applies base relocations, and builds them into the exe with tables of their symbols
 and imports. At startup the runtime copies the data to those addresses and binds the imports.
 
-Changes from the cabinet build (`src/override.c`):
+Changes from the cabinet build (`src/override.c`, by name; `recomp/recomp.py` has each version's
+addresses):
 
 - The HASP dongle is replaced by a software dongle (its memory image is kept in `pmuser`).
 - The game data must be installed decrypted, so the encrypted-file reader reads plain files and
@@ -20,12 +22,13 @@ Changes from the cabinet build (`src/override.c`):
 - The ptrace "guardian" that forks a watcher process answers as its child, the side the game
   runs in.
 - OpenSSL is a native build of 1.0.2u (`src/ssl.c`) instead of the cabinet's recompiled 1.0.1f,
-  and the game's one libcsv call is implemented in the runtime.
+  and 10.22's one libcsv call is implemented in the runtime.
 
 ## What this repository does not contain
 
-No game files, generated C, built exe or keys. Building needs the cabinet's v10.22 software (its
-`game` executable and `g6` data); `decrypt.py` needs the cabinet's dongle answer cache (`hasp`).
+No game files, generated C, built exe or keys. Building needs the cabinet's `game` executable (for
+10.33, `usr/bin/game` inside its AppImage); `decrypt.py` needs the cabinet's dongle answer cache
+(`hasp`).
 
 ## Layout
 
@@ -76,6 +79,14 @@ python decrypt.py <cabinet pm folder>
 
 It decrypts the ~9,000 encrypted files under `g6` in place; `--out DIR` writes them to `DIR`
 instead. Then put `bbhr.exe` next to `g6`. Nothing else in the cabinet folder is used.
+
+It first checks every file against the game's own file lists (`g6\<game>\efilemaps`, each file's
+size and hash) and lists damaged, empty and missing files; if there are any, it stops and changes
+nothing. Only when every file passes does it decrypt, then rewrite the lists with the decrypted
+files' sizes and hashes as plain text, so
+`python decrypt.py <folder> --check` checks a decrypted folder at any time later. Run it on the data
+as shipped: a file decrypted before its list was rewritten (by an older `decrypt.py`) can no longer
+be checked and is reported as unverifiable.
 
 `stage.ps1` builds a test game folder (`build\BBHR`) from a decrypted dump with the new exe,
 hard-linking the big files and leaving out the dump's saved state. For a dump decrypted with

@@ -107,9 +107,8 @@ static LONG WINAPI watch_veh(EXCEPTION_POINTERS *ep) {
             uint32_t fn = (eip >= img_lo && eip < img_hi) ? rt_host_to_guest(eip) : 0;
             int lib = !fn;
             if (!fn) { fn = rt_cur_func(); for (int k = 1; k < 8 && fn < 0x08053000u; k++) fn = rt_recent_call(k); }
-            if (!((fn >= 0x081F6000u && fn < 0x081FA000u) || (fn >= 0x082D0000u && fn < 0x082D6000u)))
-                LOG("watch: %08x%s %s %08x\n", fn, lib ? " (in a library call)" : "",
-                    ep->ExceptionRecord->ExceptionInformation[0] ? "writes" : "reads", (uint32_t)a);
+            LOG("watch: %08x%s %s %08x\n", fn, lib ? " (in a library call)" : "",
+                ep->ExceptionRecord->ExceptionInformation[0] ? "writes" : "reads", (uint32_t)a);
         }
         watch_rearm = pg;
         ep->ContextRecord->EFlags |= 0x100;                 /* single step, then guard again */

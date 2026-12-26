@@ -59,6 +59,28 @@ int rt_describe(char *out, int n) {
         bp = *(u32 *)bp;
     }
     if (k < n) k += snprintf(out + k, n - k, "\n");
+    /* the top of the guest stack (locals, arguments, return addresses), with any word that points at
+     * a short printable string shown as that string: names the caller and its arguments */
+    for (u32 i = 0; i < 64 && k < n - 200; i++) {
+        u32 a = sp + i * 4;
+        if (!VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi) || mi.State != MEM_COMMIT) break;
+        u32 w = *(u32 *)(uintptr_t)a;
+        if (i % 8 == 0) k += snprintf(out + k, n - k, "  esp+%03x:", i * 4);
+        k += snprintf(out + k, n - k, " %08x", w);
+        if (i % 8 == 7) k += snprintf(out + k, n - k, "\n");
+    }
+    for (u32 i = 0; i < 64 && k < n - 120; i++) {
+        u32 a = sp + i * 4, w;
+        if (!VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi) || mi.State != MEM_COMMIT) break;
+        w = *(u32 *)(uintptr_t)a;
+        if (w < 0x08048000u || !VirtualQuery((void *)(uintptr_t)w, &mi, sizeof mi) || mi.State != MEM_COMMIT ||
+            (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) continue;
+        const char *s = (const char *)(uintptr_t)w;
+        int len = 0;
+        while (len < 80 && (uintptr_t)(s + len) < (uintptr_t)mi.BaseAddress + mi.RegionSize && s[len] >= 32 && s[len] < 127) len++;
+        if (len >= 4 && ((uintptr_t)(s + len) >= (uintptr_t)mi.BaseAddress + mi.RegionSize || s[len] == 0))
+            k += snprintf(out + k, n - k, "  esp+%03x -> \"%.*s\"\n", i * 4, len, s);
+    }
     return k;
 }
 

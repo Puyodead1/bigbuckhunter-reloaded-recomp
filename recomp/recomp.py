@@ -23,46 +23,96 @@ from capstone import x86_const as X
 # guest functions replaced with C (address -> body)
 PATCHES = {
 }
-# Per-build function overrides, keyed by (module name, FNV-1a of the file). Behaviour is changed
-# only here, never by patching guest bytes.
-#   ovr:  no translation; src/override.c provides F_<addr>
-#   wrap: translated as G_<addr>; src/override.c provides F_<addr>, which may call G_<addr>
+# Per-build overrides, keyed by (module name, FNV-1a of the file). Behaviour is changed only here,
+# never by patching guest bytes. src/override.c refers to everything by name; guest.h maps the names
+# to this build's addresses:
+#   ovr:  not translated; override.c defines O_<name> (= F_<addr>)
+#   wrap: translated as W_<name> (= G_<addr>); override.c defines O_<name> (= F_<addr>), which may
+#         call W_<name>
+#   call: guest functions override.c calls: C_<name> (= F_<addr>)
+#   addr: guest addresses override.c uses (data, function pointers it passes): A_<name>
+OVERRIDES = [
+    # Aladdin/Sentinel HASP wrapper layer -> software dongle
+    ("ovr", "hasp_open"),          # dongle open (login)
+    ("ovr", "hasp_login_vc"),      # login with vendor code
+    ("ovr", "hasp_read"),          # read dongle memory
+    ("ovr", "hasp_read_flag"),     # read a 4-byte flag cell
+    ("ovr", "hasp_read_cell"),     # read a 4-byte cell
+    ("ovr", "hasp_write"),         # write dongle memory
+    ("ovr", "hasp_write_flag"),    # write a 4-byte flag cell
+    ("ovr", "hasp_write_cell"),    # write a 4-byte cell (varargs)
+    ("ovr", "hasp_logout"),
+    ("ovr", "hasp_id"),            # hasp_get_sessioninfo keyinfo
+    ("ovr", "hasp4_read"),         # legacy HASP4 read
+    ("ovr", "hasp_decrypt"),
+    ("ovr", "hasp_encrypt"),
+    ("ovr", "hasp_alive"),
+    ("ovr", "dongle_watchdog"),    # dongle noise watchdog thread
+    ("ovr", "dongle_reinit"),      # ReInitAladdinDongles (restarts aksusbd)
+    # files: the data is installed decrypted
+    ("ovr", "read_encrypted"),     # read an encrypted data file -> plain read
+    ("ovr", "filetest_init"),      # FileTestInit: decrypts and loads the eFileMaps
+    ("ovr", "filetest"),           # FileTest: SHA-1 of a file vs. its eFileMap entry
+    # one process: the ptrace guardian in main() answers as its forked child
+    ("ovr", "guardian"),
+    # input: mouse and keyboard instead of the IR guns and the I/O board
+    ("ovr", "dev_flags"),          # development flags (0 in a cabinet build)
+    ("ovr", "gun_thread"),         # IR gun connection manager thread: scans USB for FTDI guns
+    ("ovr", "free_camera"),        # development free camera
+    ("wrap", "input_map_setup"),   # input mappings: keys for coin, start, test, volume added
+    ("call", "read_file"),         # read a whole file through given malloc/free
+    ("call", "table_init"), ("call", "list_init"), ("call", "list_setup"),
+    ("call", "filetest_init_done"),
+    ("call", "input_map_add"),
+    ("addr", "free"), ("addr", "malloc"),       # the game's free() and malloc() thunks
+    ("addr", "filetest_fn1"), ("addr", "filetest_fn2"), ("addr", "filetest_fn3"),
+    ("addr", "filetest_fn4"), ("addr", "filetest_fn5"),
+    ("addr", "hasp_handle2"),      # the game's second dongle handle
+    ("addr", "filetest_ready"), ("addr", "filetest_t1"), ("addr", "filetest_t2"),
+    ("addr", "filetest_t3"), ("addr", "filetest_t4"), ("addr", "filetest_list"),
+    ("addr", "guardian_pid"), ("addr", "fork_pid"),
+    ("addr", "gun_thread_stopped"),
+    ("addr", "input_map_count"),
+]
 BBHR_1022 = {
-    "ovr": [
-        # Aladdin/Sentinel HASP wrapper layer -> software dongle (src/override.c)
-        0x082ED260,   # dongle open (login)
-        0x082ED480,   # dongle login with vendor code
-        0x082ED5A0,   # read dongle memory
-        0x082ED6A0,   # read a 4-byte flag cell
-        0x082ED7D0,   # read a 4-byte cell
-        0x082ED850,   # write dongle memory
-        0x082ED930,   # write a 4-byte flag cell
-        0x082EDA10,   # write a 4-byte cell (varargs)
-        0x082EDA90,   # logout
-        0x082EDBB0,   # dongle id (hasp_get_sessioninfo keyinfo)
-        0x082EDD80,   # legacy HASP4 read
-        0x082EDED0,   # hasp_decrypt
-        0x082EE050,   # hasp_encrypt
-        0x082EDF40,   # dongle alive check
-        0x081F5A70,   # dongle noise watchdog thread: nothing to watch
-        0x081F57A0,   # ReInitAladdinDongles (restarts aksusbd)
-        # files: the data is installed decrypted
-        0x081F4D10,   # read an encrypted data file -> plain read
-        0x081F9CB0,   # FileTestInit: decrypt the eFileMaps with dongle keys -> plain eFileMaps
-        0x081F97B0,   # FileTest: SHA-1 of a file vs. the eFileMap entry
-        # one process: the ptrace guardian in main() answers as its forked child
-        0x083622BD,   # Guardian: fork + ptrace watch; the game runs in the child
-        # input: mouse and keyboard instead of the IR guns and the I/O board
-        0x080CDA40,   # development flags (0 in this build): bit 8 = mouse aims instead of IR guns
-        0x085225C3,   # IR gun connection manager thread: scans USB for FTDI guns
-        0x0822BB00,   # development free camera: mouse buttons held turn, zoom and slide the hunt camera
-    ],
-    "wrap": [
-        0x081359D0,   # input mappings: adds keyboard keys for coin, start, test, volume
-    ],
+    "hasp_open": 0x082ED260, "hasp_login_vc": 0x082ED480, "hasp_read": 0x082ED5A0,
+    "hasp_read_flag": 0x082ED6A0, "hasp_read_cell": 0x082ED7D0, "hasp_write": 0x082ED850,
+    "hasp_write_flag": 0x082ED930, "hasp_write_cell": 0x082EDA10, "hasp_logout": 0x082EDA90,
+    "hasp_id": 0x082EDBB0, "hasp4_read": 0x082EDD80, "hasp_decrypt": 0x082EDED0,
+    "hasp_encrypt": 0x082EE050, "hasp_alive": 0x082EDF40, "dongle_watchdog": 0x081F5A70,
+    "dongle_reinit": 0x081F57A0, "read_encrypted": 0x081F4D10, "filetest_init": 0x081F9CB0,
+    "filetest": 0x081F97B0, "guardian": 0x083622BD, "dev_flags": 0x080CDA40,
+    "gun_thread": 0x085225C3, "free_camera": 0x0822BB00, "input_map_setup": 0x081359D0,
+    "read_file": 0x083739B6, "table_init": 0x0836641A, "list_init": 0x083637DD,
+    "list_setup": 0x083641CE, "filetest_init_done": 0x081ED480, "input_map_add": 0x081F7790,
+    "free": 0x082063E0, "malloc": 0x081F4A60, "filetest_fn1": 0x081F9370, "filetest_fn2": 0x081F9380,
+    "filetest_fn3": 0x081F9390, "filetest_fn4": 0x081F93A0, "filetest_fn5": 0x081F93B0,
+    "hasp_handle2": 0x09232AB4, "filetest_ready": 0x08CCC798, "filetest_t1": 0x08CCC7C4,
+    "filetest_t2": 0x08CCC7B0, "filetest_t3": 0x08CCC79C, "filetest_t4": 0x08CCC784,
+    "filetest_list": 0x08CCC7D8, "guardian_pid": 0x09352A64, "fork_pid": 0x09352A60,
+    "gun_thread_stopped": 0x08F750AC, "input_map_count": 0x08CC3F74,
+}
+BBHR_1033 = {
+    "hasp_open": 0x082EFA10, "hasp_login_vc": 0x082EFC30, "hasp_read": 0x082EFD50,
+    "hasp_read_flag": 0x082EFE50, "hasp_read_cell": 0x082EFF80, "hasp_write": 0x082F0000,
+    "hasp_write_flag": 0x082F00E0, "hasp_write_cell": 0x082F01C0, "hasp_logout": 0x082F0240,
+    "hasp_id": 0x082F0360, "hasp4_read": 0x082F0530, "hasp_decrypt": 0x082F0680,
+    "hasp_encrypt": 0x082F0800, "hasp_alive": 0x082F06F0, "dongle_watchdog": 0x081F81D0,
+    "dongle_reinit": 0x081F7F00, "read_encrypted": 0x081F7470, "filetest_init": 0x081FC410,
+    "filetest": 0x081FBF10, "guardian": 0x08364A6D, "dev_flags": 0x080CE390,
+    "gun_thread": 0x08524D73, "free_camera": 0x0822E260, "input_map_setup": 0x08136E30,
+    "read_file": 0x08376166, "table_init": 0x08368BCA, "list_init": 0x08365F8D,
+    "list_setup": 0x0836697E, "filetest_init_done": 0x081EFBE0, "input_map_add": 0x081F9EF0,
+    "free": 0x08208B40, "malloc": 0x081F71C0, "filetest_fn1": 0x081FBAD0, "filetest_fn2": 0x081FBAE0,
+    "filetest_fn3": 0x081FBAF0, "filetest_fn4": 0x081FBB00, "filetest_fn5": 0x081FBB10,
+    "hasp_handle2": 0x09237134, "filetest_ready": 0x08CD0DD8, "filetest_t1": 0x08CD0E04,
+    "filetest_t2": 0x08CD0DF0, "filetest_t3": 0x08CD0DDC, "filetest_t4": 0x08CD0DC4,
+    "filetest_list": 0x08CD0E18, "guardian_pid": 0x093570E4, "fork_pid": 0x093570E0,
+    "gun_thread_stopped": 0x08F796EC, "input_map_count": 0x08CC85B4,
 }
 BUILDS = {
-    ("game", 0x2e85c77f): BBHR_1022,   # Big Buck Hunter Reloaded 10.22
+    ("game", 0x2e85c77f): ("10.22", BBHR_1022),
+    ("game", 0x8b073f4a): ("10.33", BBHR_1033),
 }
 SETJMP = {"_setjmp", "setjmp", "__sigsetjmp", "sigsetjmp"}
 UNIMPL_STATS = {}
@@ -314,7 +364,7 @@ class Gen:
         if entry in self.ovr:
             return "/* %s: provided by the runtime (src/override.c) */" % self.fname(entry)
         if entry in self.wrap:
-            # translated as G_<addr>; the runtime's F_<addr> wraps it
+            # translated as G_<addr>; the runtime's F_<addr> (override.c's O_<name>) wraps it
             saved = self.fname
             self.fname = lambda a, s=saved: ("G_%08x" % a) if a == entry else s(a)
             try:
@@ -1245,6 +1295,7 @@ def main():
             os.remove(os.path.join(outdir, f))
     allf = []          # (addr, fname)
     decls = []
+    names = []         # the game build's override names (OVERRIDES) -> addresses
     modinfo = []
     lpads = []
     total_unimpl = 0
@@ -1259,17 +1310,27 @@ def main():
         g.n_unimpl = 0
         with open(path, "rb") as fh:
             raw = fh.read()
-        b = BUILDS.get((name, fnv(raw)), {})
-        if name == "game" and not b:
-            print("game: unknown build (FNV %08x); no overrides applied" % fnv(raw), file=sys.stderr)
-        g.ovr = set(b.get("ovr", ())) & set(g.funcs)
-        g.wrap = set(b.get("wrap", ())) & set(g.funcs)
-        for a in set(b.get("ovr", ())) | set(b.get("wrap", ())):
-            if a not in g.fset:
-                print("%s: override %08x is not a function start" % (name, a), file=sys.stderr)
-                errors_ovr.append(a)
-        for a in sorted(g.wrap):
-            decls.append("void G_%08x(CPU *c);" % a)
+        if name == "game":
+            if (name, fnv(raw)) not in BUILDS:
+                print("game: unknown build (FNV %08x): recomp.py has no override table for it" % fnv(raw), file=sys.stderr)
+                return 1
+            version, b = BUILDS[(name, fnv(raw))]
+            print("game: version %s" % version, file=sys.stderr)
+            names.append('#define GAME_VERSION "%s"' % version)
+            for kind, n in OVERRIDES:
+                a = b[n]
+                if kind in ("ovr", "wrap", "call") and a not in g.fset:
+                    print("game: %s %s (%08x) is not a function start" % (kind, n, a), file=sys.stderr)
+                    errors_ovr.append(a)
+                if kind == "ovr":
+                    g.ovr.add(a); names.append("#define O_%s F_%08x" % (n, a))
+                elif kind == "wrap":
+                    g.wrap.add(a); decls.append("void G_%08x(CPU *c);" % a)
+                    names.append("#define O_%s F_%08x\n#define W_%s G_%08x" % (n, a, n, a))
+                elif kind == "call":
+                    names.append("#define C_%s F_%08x" % (n, a))
+                else:
+                    names.append("#define A_%s 0x%08xu" % (n, a))
         lo = min(s[0] for s in p.segs)
         hi = max(s[0] + s[2] for s in p.segs)
         modinfo.append((name, p.is_exe, p.base, len(raw), fnv(raw), p.code_lo, p.code_hi, lo, hi))
@@ -1301,7 +1362,8 @@ def main():
         total_unimpl += errors
     allf.sort()
     with open(os.path.join(outdir, "guest.h"), "w", newline="\n") as fh:
-        fh.write("#pragma once\n" + "\n".join(decls) + "\n")
+        fh.write("#pragma once\n" + "\n".join(decls) + "\n\n/* this game build's addresses for src/override.c */\n"
+                 + "\n".join(names) + "\n")
     with open(os.path.join(outdir, "dispatch.c"), "w", newline="\n") as fh:
         fh.write('#include "cpu.h"\n#include "guest.h"\n')
         fh.write("const DispEnt guest_dispatch[] = {\n")
