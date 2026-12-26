@@ -226,32 +226,50 @@ void O_filetest(CPU *c) {
     u32 path = ARG(0), data = ARG(1);
     if (!path) RET(0xFFFFFFFFu);
     u32 e = gcall(c, C_table_find, 3, A_filetest_t3, path, 0u);
-    if (!e) RET(0xFFFFFFFEu);
+    if (!e) { VLOG("FileTest(%s): not listed\n", (const char *)(uintptr_t)path); RET(0xFFFFFFFEu); }
     const char *cab = (const char *)(uintptr_t)(e + 0x18), *cabs = (const char *)(uintptr_t)(e + 0x58);
-    if (*cab && strcmp((const char *)(uintptr_t)gcall(c, C_filetest_cab, 0), cab)) RET(0);
+    if (*cab && strcmp((const char *)(uintptr_t)gcall(c, C_filetest_cab, 0), cab)) {
+        VLOG("FileTest(%s): for cabinet '%.63s' only\n", (const char *)(uintptr_t)path, cab);
+        RET(0);
+    }
     if (*cabs) {                                /* listed for these cabinets only */
         const char *t = (const char *)(uintptr_t)gcall(c, C_filetest_cabs, 0) + 0x88;
         int k = 0;
         while (k < 8 && strcmp(t + 0x40 * k, cabs)) k++;
-        if (k == 8) RET(0);
+        if (k == 8) { VLOG("FileTest(%s): for '%.63s' only\n", (const char *)(uintptr_t)path, cabs); RET(0); }
     }
+    /* a Windows handle, not a C stream: the C runtime's streams are few and the game's own open
+     * files use them */
+    const char *gp = (const char *)(uintptr_t)path;
     char p[MAX_PATH];
-    FILE *f = lx_path((const char *)(uintptr_t)path, p, sizeof p, LX_PATH_READ) ? NULL : fopen(p, "rb");
-    if (!f) RET(0xFFFFFFFFu);
-    _fseeki64(f, 0, SEEK_END);
-    long long size = _ftelli64(f);
+    wchar_t w[MAX_PATH];
+    HANDLE f = INVALID_HANDLE_VALUE;
+    if (!lx_path(gp, p, sizeof p, LX_PATH_READ) && MultiByteToWideChar(CP_UTF8, 0, p, -1, w, MAX_PATH))
+        f = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                        OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    if (f == INVALID_HANDLE_VALUE) {
+        VLOG("FileTest(%s): cannot open (error %lu)\n", gp, GetLastError());
+        RET(0xFFFFFFFFu);
+    }
+    LARGE_INTEGER li;
+    long long size = GetFileSizeEx(f, &li) ? li.QuadPart : -1;
     u8 md[SHA_DIGEST_LENGTH];
     SHA_CTX sha;
     SHA1_Init(&sha);
+    int rerr = 0;
     if (data && size <= 0xC7FFFF) SHA1_Update(&sha, (const void *)(uintptr_t)data, (size_t)size);
     else {
         u8 *buf = malloc(1 << 20);              /* FileTest runs on the loader threads too */
-        size_t n;
-        _fseeki64(f, 0, SEEK_SET);
-        while (buf && (n = fread(buf, 1, 1 << 20, f)) > 0) SHA1_Update(&sha, buf, n);
+        DWORD n;
+        rerr = !buf;
+        while (buf && (rerr = !ReadFile(f, buf, 1 << 20, &n, NULL)) == 0 && n) SHA1_Update(&sha, buf, n);
         free(buf);
     }
-    fclose(f);
+    CloseHandle(f);
+    if (rerr) {
+        VLOG("FileTest(%s): read error\n", gp);
+        RET(0xFFFFFFFFu);
+    }
     SHA1_Final(md, &sha);
     int r = size != (s32)M32(e) ? -3 : memcmp(md, (const void *)(uintptr_t)(e + 4), sizeof md) ? -10 : 0;
     VLOG("FileTest(%s): %s\n", (const char *)(uintptr_t)path, r == -3 ? "wrong size" : r ? "wrong SHA-1" : "ok");

@@ -44,6 +44,7 @@ No game files, generated C, built exe or keys. Building needs the cabinet's `gam
 | `build.ps1` | Runs the Makefile with MSYS2's tools |
 | `stage.ps1` | Builds a playable game folder next to the exe |
 | `decrypt.py` | Decrypts the cabinet's game data for the port (Windows or Linux) |
+| `package.py` | Packages a decrypted game folder and the exe as a .7z (Windows or Linux) |
 | `openssl.sh` | Downloads, checks and builds OpenSSL 1.0.2u for the exe (run by the Makefile) |
 
 ## Building
@@ -102,6 +103,18 @@ build\BBHR\bbhr.exe
 leaves out the dump's `pmuser`, so the game starts as a new install.
 
 Needs OpenGL 3, so it won't run over Remote Desktop (software OpenGL 1.1).
+
+To make a release from a decrypted game folder (needs 7-Zip):
+
+```
+python package.py <cabinet pm folder> dist\BBHR.7z
+```
+
+The archive holds `bbhr.exe`, the files the game's lists name and the operator settings
+(`pmuser\adj\save`), and none of the rest of the saved state. In the archive's lists, the cabinet's
+files the port does not have (the Linux AppImage, the patcher, `/pm/utils`) are taken off and
+`bbhr.exe` is added, so the game's file test, which checks every listed file in the background from
+startup, checks exactly what is installed.
 
 ## Controls
 
