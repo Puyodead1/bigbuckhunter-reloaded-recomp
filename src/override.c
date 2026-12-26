@@ -297,11 +297,13 @@ void O_gun_thread(CPU *c) { M32(A_gun_thread_stopped) = 1; RET(0); }
  * The cabinet's guns never reach it; with the mouse aiming it gets in the way. */
 void O_free_camera(CPU *c) { RET(0); }
 
-/* InputMapSetup: the game's mappings, then keys for the I/O board's buttons. Channels below 0x143
- * are SDL keysyms (the game's SDL input device); each key feeds the same logical channels as the
- * board input it stands for (RIO 336..341). */
-void O_input_map_setup(CPU *c) {
-    W_input_map_setup(c);                      /* pops the return address */
+/* InputInit, then keys for the I/O board's buttons. Channels below 0x143 are SDL keysyms (the
+ * game's SDL input device); each key feeds the same logical channels as the board input it stands
+ * for (RIO 336..341). They go in here rather than with the game's own mappings (InputMapSetup, run
+ * later) so they work from the start: the file test a new install runs at boot reads menu select
+ * (389) to skip and test (382) to go on. */
+void O_input_init(CPU *c) {
+    W_input_init(c);                           /* pops the return address */
     u32 ret = c->r[0].d;
     static const struct { u32 key, ch; } map[] = {
         { '5', 381 }, { '5', 390 },            /* coin 1 (coin drop, menu) */

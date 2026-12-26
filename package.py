@@ -23,7 +23,8 @@ lists' new sizes and SHA-1s.
 
 Needs Python 3.8+ and 7-Zip on the PATH (7zz, 7z or 7za; on Windows also its usual install
 folder). The files are hard-linked into a staging folder next to the game folder while 7-Zip runs
-(copied where links are not possible), and the staging folder is removed afterwards.
+(copied where links are not possible), and the staging folder is removed afterwards. Both steps
+show their progress: staging on stderr, then 7-Zip's own.
 """
 import argparse
 import hashlib
@@ -31,6 +32,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 
 GAME = "bbh2019"
 CAB = f"/pm/g6/{GAME}/"
@@ -160,9 +162,17 @@ def main():
     out = os.path.join(stage, top)
     dst = os.path.join(out, "g6", GAME)
     try:
-        print(f"staging {len(files) + len(extra)} files in {stage}", flush=True)
-        for r in [r for r, size in files] + extra:
+        todo = [r for r, size in files] + extra
+        print(f"staging {len(todo)} files in {stage}", flush=True)
+        tty, last = sys.stderr.isatty(), 0.0
+        for n, r in enumerate(todo, 1):
             put(os.path.join(src, r), os.path.join(dst, r))
+            now = time.monotonic()
+            if n == len(todo) or now - last >= (0.5 if tty else 30):
+                last = now
+                line = f"  staged: {n}/{len(todo)} files ({100 * n // len(todo)}%)"
+                sys.stderr.write(("\r" + line + ("\n" if n == len(todo) else "")) if tty else line + "\n")
+                sys.stderr.flush()
         os.makedirs(os.path.join(dst, MAPS))
         for n, b in data.items():
             with open(os.path.join(dst, MAPS, n), "wb") as fh:

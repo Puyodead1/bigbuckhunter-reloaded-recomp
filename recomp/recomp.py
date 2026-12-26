@@ -59,7 +59,7 @@ OVERRIDES = [
     ("ovr", "dev_flags"),          # development flags (0 in a cabinet build)
     ("ovr", "gun_thread"),         # IR gun connection manager thread: scans USB for FTDI guns
     ("ovr", "free_camera"),        # development free camera
-    ("wrap", "input_map_setup"),   # input mappings: keys for coin, start, test, volume added
+    ("wrap", "input_init"),        # input setup: keys for coin, start, test, volume added
     ("call", "read_file"),         # read a whole file through given malloc/free
     ("call", "table_find"),        # look a key up in one of the game's hash tables
     ("call", "filetest_cab"), ("call", "filetest_cabs"),   # the cabinet names eFileMap entries may name
@@ -79,7 +79,7 @@ BBHR_1022 = {
     "hasp_encrypt": 0x082EE050, "hasp_alive": 0x082EDF40, "dongle_watchdog": 0x081F5A70,
     "dongle_reinit": 0x081F57A0, "read_encrypted": 0x081F4D10, "read_decrypt": 0x0834FEC9,
     "filetest": 0x081F97B0, "guardian": 0x083622BD, "dev_flags": 0x080CDA40,
-    "gun_thread": 0x085225C3, "free_camera": 0x0822BB00, "input_map_setup": 0x081359D0,
+    "gun_thread": 0x085225C3, "free_camera": 0x0822BB00, "input_init": 0x081F74C0,
     "read_file": 0x083739B6, "table_find": 0x08366B55, "filetest_cab": 0x08237800,
     "filetest_cabs": 0x082377A0, "input_map_add": 0x081F7790,
     "free": 0x082063E0, "malloc": 0x081F4A60,
@@ -95,7 +95,7 @@ BBHR_1033 = {
     "hasp_encrypt": 0x082F0800, "hasp_alive": 0x082F06F0, "dongle_watchdog": 0x081F81D0,
     "dongle_reinit": 0x081F7F00, "read_encrypted": 0x081F7470, "read_decrypt": 0x08352679,
     "filetest": 0x081FBF10, "guardian": 0x08364A6D, "dev_flags": 0x080CE390,
-    "gun_thread": 0x08524D73, "free_camera": 0x0822E260, "input_map_setup": 0x08136E30,
+    "gun_thread": 0x08524D73, "free_camera": 0x0822E260, "input_init": 0x081F9C20,
     "read_file": 0x08376166, "table_find": 0x08369305, "filetest_cab": 0x08239F60,
     "filetest_cabs": 0x08239F00, "input_map_add": 0x081F9EF0,
     "free": 0x08208B40, "malloc": 0x081F71C0,
