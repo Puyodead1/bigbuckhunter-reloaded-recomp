@@ -17,8 +17,9 @@
  *
  * 2. Encrypted data files. The cabinet's scripts, scenes and configs are AES-encrypted with keys
  *    from the dongle. This build is installed with those files already decrypted, so the
- *    encrypted-file reader reads them as plain files, and the eFileMaps (lists of files with
- *    SHA-1 digests of the encrypted bytes) are not loaded.
+ *    encrypted-file reader reads them as plain files. decrypt.py rewrites the eFileMaps (the
+ *    lists of files with their sizes and digests) as plain text with the decrypted files' plain
+ *    SHA-1s; the game loads them itself and FileTest compares against them.
  *
  * 3. The ptrace guardian. main() forks; the parent watches the child with ptrace and the game runs
  *    in the child. Here there is one process: the guardian answers as the child would.
@@ -32,6 +33,7 @@
 #include "cpu.h"
 #include "guest.h"
 #include "lx.h"
+#include <openssl/sha.h>
 
 #define ARG(n)  M32(c->r[4].d + 4 + 4 * (n))
 #define RET(v)  do { c->r[0].d = (u32)(v); c->r[4].d += 4; return; } while (0)
@@ -192,25 +194,69 @@ void O_read_encrypted(CPU *c) {
     RET((s32)r < 0 ? 0xFFFFFFFFu : 0);
 }
 
-/* FileTestInit(dir): only the file tables are set up; the eFileMaps list digests of the
- * encrypted files, which are not installed */
-void O_filetest_init(CPU *c) {
-    if (!M32(A_filetest_ready)) {
-        gcall(c, C_table_init, 4, A_filetest_t1, 0u, A_filetest_fn1, A_free);
-        gcall(c, C_table_init, 4, A_filetest_t2, 0u, A_filetest_fn2, A_free);
-        gcall(c, C_table_init, 4, A_filetest_t3, 100000u, A_filetest_fn3, A_free);
-        gcall(c, C_table_init, 4, A_filetest_t4, 0u, A_filetest_fn4, A_free);
-        gcall(c, C_list_init, 1, A_filetest_list);
-        gcall(c, C_list_setup, 3, A_filetest_list, A_filetest_fn5, A_free);
-        M32(A_filetest_ready) = 1;
-        gcall(c, C_filetest_init_done, 0);
+/* CryptFile read(key, iv, path, flag, &buf, &len, add_terminator, malloc, free) -> plain read.
+ * Its one caller left is FileTestInit, which reads the eFileMaps with it: decrypt.py rewrites them
+ * as plain text. A map that is still encrypted is refused, as the game refuses one that does not
+ * decrypt. */
+void O_read_decrypt(CPU *c) {
+    u32 path = ARG(2), pbuf = ARG(4), plen = ARG(5), term = ARG(6), gmalloc = ARG(7), gfree = ARG(8);
+    if (!path || !pbuf || !plen) RET(0xFFFFFFFFu);
+    char p[MAX_PATH], head[4] = { 0 };
+    FILE *f = lx_path((const char *)(uintptr_t)path, p, sizeof p, LX_PATH_READ) ? NULL : fopen(p, "rb");
+    if (!f) RET(0xFFFFFFFFu);
+    size_t n = fread(head, 1, sizeof head, f);
+    fclose(f);
+    if (n < sizeof head || memcmp(head, "/pm/", 4)) {
+        LOG("eFileMap %s is not plain text: run decrypt.py on the game folder\n", (const char *)(uintptr_t)path);
+        RET(0xFFFFFFFFu);
     }
-    VLOG("FileTestInit(%s): eFileMaps not loaded (data installed decrypted)\n", (const char *)(uintptr_t)ARG(0));
-    RET(0);
+    M32(pbuf) = 0;
+    u32 r = gcall(c, C_read_file, 6, path, pbuf, plen, gmalloc, gfree, term);
+    RET((s32)r < 0 ? 0xFFFFFFFFu : 0);
 }
 
-/* FileTest(path, data, size): no eFileMap entry (-2), which the readers ignore */
-void O_filetest(CPU *c) { RET(ARG(0) ? 0xFFFFFFFEu : 0xFFFFFFFFu); }
+/* FileTest(path, data, size): the game's check of a file against its eFileMap entry, which
+ * FileTestInit has loaded (path -> {size, SHA-1, cabinet, cabinet list}). The game encrypts the
+ * file's SHA-1 with keys from the dongle answers before comparing it with the entry; the eFileMaps
+ * decrypt.py rewrites hold the plain SHA-1 of the decrypted file, so it is compared as it is.
+ * Returns 0 (passed, or not checked on this cabinet), -1 no path, -2 not listed, -3 wrong size,
+ * -10 wrong SHA-1, or the read error. The game hashes files over 12.5 MB with `sha1sum` from the
+ * file on disk, smaller ones from data (read here when data is NULL). */
+void O_filetest(CPU *c) {
+    u32 path = ARG(0), data = ARG(1);
+    if (!path) RET(0xFFFFFFFFu);
+    u32 e = gcall(c, C_table_find, 3, A_filetest_t3, path, 0u);
+    if (!e) RET(0xFFFFFFFEu);
+    const char *cab = (const char *)(uintptr_t)(e + 0x18), *cabs = (const char *)(uintptr_t)(e + 0x58);
+    if (*cab && strcmp((const char *)(uintptr_t)gcall(c, C_filetest_cab, 0), cab)) RET(0);
+    if (*cabs) {                                /* listed for these cabinets only */
+        const char *t = (const char *)(uintptr_t)gcall(c, C_filetest_cabs, 0) + 0x88;
+        int k = 0;
+        while (k < 8 && strcmp(t + 0x40 * k, cabs)) k++;
+        if (k == 8) RET(0);
+    }
+    char p[MAX_PATH];
+    FILE *f = lx_path((const char *)(uintptr_t)path, p, sizeof p, LX_PATH_READ) ? NULL : fopen(p, "rb");
+    if (!f) RET(0xFFFFFFFFu);
+    _fseeki64(f, 0, SEEK_END);
+    long long size = _ftelli64(f);
+    u8 md[SHA_DIGEST_LENGTH];
+    SHA_CTX sha;
+    SHA1_Init(&sha);
+    if (data && size <= 0xC7FFFF) SHA1_Update(&sha, (const void *)(uintptr_t)data, (size_t)size);
+    else {
+        u8 *buf = malloc(1 << 20);              /* FileTest runs on the loader threads too */
+        size_t n;
+        _fseeki64(f, 0, SEEK_SET);
+        while (buf && (n = fread(buf, 1, 1 << 20, f)) > 0) SHA1_Update(&sha, buf, n);
+        free(buf);
+    }
+    fclose(f);
+    SHA1_Final(md, &sha);
+    int r = size != (s32)M32(e) ? -3 : memcmp(md, (const void *)(uintptr_t)(e + 4), sizeof md) ? -10 : 0;
+    VLOG("FileTest(%s): %s\n", (const char *)(uintptr_t)path, r == -3 ? "wrong size" : r ? "wrong SHA-1" : "ok");
+    RET((u32)r);
+}
 
 /* ------------------------------------------------------------------ ptrace guardian */
 /* Guardian(log): the child side of the fork: record our pid, no parent to watch, return 1 */

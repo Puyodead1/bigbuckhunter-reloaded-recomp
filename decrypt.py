@@ -15,9 +15,11 @@ every file against the lists and reports damaged, empty and missing ones; if the
 there and changes nothing. Decrypting checks itself too: the zlib stream inside each file must be
 complete (its Adler-32 checksum is checked), the length in front of the contents must match and the
 rest must be the padding. Only when every file has passed are the encrypted ones decrypted, and the
-lists rewritten with the decrypted files' sizes and hashes (by the game's own rule) and saved as
-plain text, so running the script again (or with --check) checks the decrypted folder against them. A file that was decrypted before its list was rewritten (by an older version of this
-script) can no longer be checked: its shipped bytes are gone. It is reported as unverifiable.
+lists rewritten as plain text with every file's size and plain SHA-1, so running the script again
+(or with --check) checks the decrypted folder against them, and so does the port's own file test.
+Lists an older version of this script rewrote (with the hashes in the encrypted form) are converted.
+A file that was decrypted before its list was rewritten can no longer be checked: its shipped bytes
+are gone. It is reported as unverifiable.
 
 The keys come from the cabinet's dongle answer cache, hasp/ (four files named by 32 hex digits);
 --hasp points somewhere else. Nothing secret is in this script.
@@ -31,7 +33,8 @@ Formats:
   mix(answer 0x100, path, 16), where path is the file's absolute cabinet path (/pm/g6/bbh2019/...).
 - An eFileMap is the same, keyed with answer 0x20 as the key and answer 0x10 as the IV. It holds
   lines of "path,size,hash,,". The hash is the file's SHA-1, encrypted with AES-256-OFB under that
-  file's own key and IV. efilemap00 lists the other maps and is listed by none.
+  file's own key and IV. efilemap00 lists the other maps and is listed by none. In the lists this
+  script rewrites, the hash is the plain SHA-1 of the file as installed.
 """
 import argparse
 import hashlib
@@ -149,20 +152,33 @@ class FileLists:
                     sys.exit(f"{folder}/{name}: not an eFileMap (damaged, or encrypted with other keys)")
                 text = raw
             self.lines[name] = text.decode("latin-1").split("\n")
+            plain = text is raw                 # rewritten by this script: plain SHA-1s
             for i, line in enumerate(self.lines[name]):
                 f = line.split(",")
                 if len(f) >= 3 and f[0].startswith("/pm/"):
-                    self.entries[f[0]] = [name, i, int(f[1]), f[2].lower()]
+                    self.entries[f[0]] = [name, i, int(f[1]), f[2].lower(), plain]
+
+    def matches(self, keys, path, size, sha1):
+        """'ok' if size and SHA-1 are the listed ones, 'old' if they are but in the encrypted form an
+        older version of this script wrote into plain lists, else None."""
+        e = self.entries[path]
+        if size != e[2]:
+            return None
+        if e[4] and sha1.hex() == e[3]:
+            return "ok"
+        if list_hash(keys, path, sha1) == e[3]:
+            return "old" if e[4] else "ok"
+        return None
 
     def set(self, path, size, h):
         e = self.entries[path]
         f = self.lines[e[0]][e[1]].split(",")
         f[1], f[2] = str(size), h
         self.lines[e[0]][e[1]] = ",".join(f)
-        e[2], e[3] = size, h
+        e[2], e[3], e[4] = size, h, True
         self.changed = True
 
-    def save(self, folder, cab, keys):
+    def save(self, folder, cab):
         """Write every map as plain text into folder; then the lines of the maps that list maps."""
         os.makedirs(folder, exist_ok=True)
         lists_maps = {e[0] for p, e in self.entries.items() if p.startswith(cab + MAPS + "/")}
@@ -172,7 +188,7 @@ class FileLists:
                 write(os.path.join(folder, name), data)
                 p = cab + MAPS + "/" + name
                 if p in self.entries:
-                    self.set(p, len(data), list_hash(keys, p, hashlib.sha1(data).digest()))
+                    self.set(p, len(data), hashlib.sha1(data).hexdigest())
 
 
 class Progress:
@@ -224,7 +240,7 @@ def run(root, game, keys, map_keys, out, check):
     cab = f"/pm/g6/{game}/"
     lists = FileLists(os.path.join(root, MAPS), *map_keys)
     seen = set()
-    todo, bad, unverifiable, unlisted = [], [], [], []
+    todo, old, bad, unverifiable, unlisted = [], [], [], [], []
     listed = [e[2] for p, e in lists.entries.items() if p.startswith(cab)]
     print(f"g6/{game}: {len(listed)} files listed; checking...", flush=True)
     progress = Progress("checked", len(listed), sum(listed))
@@ -245,7 +261,10 @@ def run(root, game, keys, map_keys, out, check):
                 continue
             size = os.path.getsize(lp)
             progress.tick(size)
-            ok = size == e[2] and list_hash(keys, path, sha1_file(lp)) == e[3]
+            sha1 = sha1_file(lp)
+            ok = lists.matches(keys, path, size, sha1)
+            if ok == "old":
+                old.append((path, size, sha1))
             with open(lp, "rb") as fh:
                 head = fh.read(16)
             key, iv = keys(path)
@@ -260,6 +279,9 @@ def run(root, game, keys, map_keys, out, check):
             if not ok:
                 if encrypted:
                     bad.append((rel, "differs from the eFileMaps (decrypts, but is not the listed file)"))
+                elif e[4]:                      # a list this script rewrote: plain SHA-1s
+                    bad.append((rel, "damaged (contents differ from the eFileMaps)" if size == e[2]
+                                     else f"damaged ({size} bytes, listed as {e[2]})"))
                 elif size == 0 and e[2]:
                     (unverifiable if e[2] == 16 else bad).append((rel, f"empty, listed as {e[2]} bytes"))
                 elif e[2] % 16 == 0:            # listed at an encrypted file's size
@@ -278,7 +300,7 @@ def run(root, game, keys, map_keys, out, check):
     listed = len(listed)
     print(f"g6/{game}: {listed} listed files: {listed - len(bad) - len(unverifiable) - len(missing)} match, "
           f"{len(bad)} damaged, {len(missing)} missing, {len(unverifiable)} unverifiable; "
-          f"{len(todo)} encrypted")
+          f"{len(todo)} encrypted" + (f"; {len(old)} listed in the old form" if old else ""))
     for rel, why in bad[:50]:
         print(f"  damaged: {rel}: {why}")
     for rel in missing[:50]:
@@ -294,30 +316,33 @@ def run(root, game, keys, map_keys, out, check):
         for rel in unlisted[:5]:
             print(f"    {rel}")
     good = not bad and not missing
-    if check or not todo:
+    if check or not (todo or old):
         return good
     if not good:
-        print(f"g6/{game}: nothing decrypted: replace the damaged and missing files first")
+        print(f"g6/{game}: nothing changed: replace the damaged and missing files first")
         return False
 
     # pass 2: every file checked out; decrypt (re-checking each as it is read) and rewrite the lists
-    progress = Progress("decrypted", len(todo), sum(t[3] for t in todo))
+    progress = Progress("decrypted", len(todo), sum(t[3] for t in todo)) if todo else None
     for lp, rel, path, size, h in todo:
         data = open(lp, "rb").read()
         key, iv = keys(path)
         dec = decrypt(key, iv, data)
-        if len(data) != size or list_hash(keys, path, hashlib.sha1(data).digest()) != h or dec is None:
+        if lists.matches(keys, path, len(data), hashlib.sha1(data).digest()) != "ok" or dec is None:
             sys.exit(f"{rel} changed while this script ran: run it again")
         op = os.path.join(out, *rel.split("/")) if out else lp
         if out:
             os.makedirs(os.path.dirname(op), exist_ok=True)
         write(op, dec)
-        lists.set(path, len(dec), list_hash(keys, path, hashlib.sha1(dec).digest()))
+        lists.set(path, len(dec), hashlib.sha1(dec).hexdigest())
         progress.tick(size)
-    progress.end()
-    lists.save(os.path.join(out, MAPS) if out else os.path.join(root, MAPS), cab, keys)
+    if progress:
+        progress.end()
+    for path, size, sha1 in old:              # lists an older version of this script rewrote
+        lists.set(path, size, sha1.hex())
+    lists.save(os.path.join(out, MAPS) if out else os.path.join(root, MAPS), cab)
     print(f"g6/{game}: {len(todo)} decrypted" + (f" into {out}" if out else "")
-          + "; eFileMaps rewritten with the decrypted files' sizes and hashes (plain text)")
+          + "; eFileMaps rewritten with the files' sizes and plain SHA-1s (plain text)")
     return True
 
 

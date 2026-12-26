@@ -82,11 +82,11 @@ instead. Then put `bbhr.exe` next to `g6`. Nothing else in the cabinet folder is
 
 It first checks every file against the game's own file lists (`g6\<game>\efilemaps`, each file's
 size and hash) and lists damaged, empty and missing files; if there are any, it stops and changes
-nothing. Only when every file passes does it decrypt, then rewrite the lists with the decrypted
-files' sizes and hashes as plain text, so
-`python decrypt.py <folder> --check` checks a decrypted folder at any time later. Run it on the data
-as shipped: a file decrypted before its list was rewritten (by an older `decrypt.py`) can no longer
-be checked and is reported as unverifiable.
+nothing. Only when every file passes does it decrypt, then rewrite the lists as plain text with
+every file's size and plain SHA-1. The game's own file test checks against those lists, and
+`python decrypt.py <folder> --check` checks a decrypted folder at any time later. Lists an older
+`decrypt.py` rewrote are converted when you run it again. Run it on the data as shipped: a file
+decrypted before its list was rewritten can no longer be checked and is reported as unverifiable.
 
 `stage.ps1` builds a test game folder (`build\BBHR`) from a decrypted dump with the new exe,
 hard-linking the big files and leaving out the dump's saved state. For a dump decrypted with
